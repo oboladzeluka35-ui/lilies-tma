@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Для тебя</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 48%, #101913 0%, #06090b 58%, #020304 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .title {
+      position: fixed;
+      top: calc(38px + env(safe-area-inset-top, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255, 224, 228, 0.9);
+      font-size: 16px;
+      font-weight: 400;
+      letter-spacing: 0.22em;
+      text-transform: lowercase;
+      pointer-events: none;
+      text-shadow: 0 0 18px rgba(220, 28, 38, 0.55), 0 0 34px rgba(140, 12, 20, 0.35);
+      opacity: 0;
+      animation: fadeInTitle 2.2s ease forwards 0.4s;
+    }
+
+    @keyframes fadeInTitle {
+      to { opacity: 1; }
+    }
+
+    .hint {
+      position: fixed;
+      bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(215, 225, 218, 0.46);
+      font-size: 12px;
+      letter-spacing: 0.1em;
+      text-transform: lowercase;
+      pointer-events: none;
+      transition: opacity 0.8s ease;
+      white-space: nowrap;
+    }
+
+    .hint.hidden {
+      opacity: 0;
+    }
+  </style>
+</head>
+<body>
+  <div class="title">для тебя:</div>
+  <canvas id="scene"></canvas>
+  <div class="hint" id="hint">свайп — ветер · тап — цвет</div>
+
+  <script>
+    // --- Telegram Mini App SDK ---
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      try {
+        tg.ready();
+        tg.expand();
+        if (typeof tg.requestFullscreen === "function") tg.requestFullscreen();
+        if (typeof tg.setHeaderColor === "function") tg.setHeaderColor("#06090b");
+        if (typeof tg.setBackgroundColor === "function") tg.setBackgroundColor("#020304");
+      } catch (e) {}
+    }
+
+    function haptic(style = "light") {
+      try {
+        if (tg && tg.HapticFeedback) tg.HapticFeedback.impactOccurred(style);
+      } catch (e) {}
+    }
+
+    // --- Canvas Setup ---
+    const canvas = document.getElementById("scene");
+    const ctx = canvas.getContext("2d");
+    let width = 0;
+    let height = 0;
+    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    function resize() {
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = width + "px";
+      canvas.style.height = height + "px";
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const smoothstep = (edge0, edge1, x) => {
+      const t = clamp01((x - edge0) / (edge1 - edge0));
+      return t * t * (3 - 2 * t);
+    };
+
+    // --- Detailed Spider Lily (Lycoris radiata) ---
+    const CHARS = ".:-=+*#%@";
+    let mode = 0; // 0 = crimson, 1 = sapphire blue, 2 = crimson+blue blend
+    let templatePoints = [];
+    let corePollen = [];
+
+    function addPoint(x, y, z, brightness, opts = {}) {
+      const b = Math.max(0.08, Math.min(1, brightness));
+      const charIdx = Math.min(CHARS.length - 1, Math.floor(b * (CHARS.length - 1)));
+      templatePoints.push({
+        x, y, z,
+        brightness: b,
+        char: opts.char || CHARS[charIdx],
+        isStem: !!opts.isStem,
+        isLeaf: !!opts.isLeaf,
+        isStamen: !!opts.isStamen,
+        isBlue: !!opts.isBlue,
+        order: opts.order ?? 0.5,
+        seed: Math.random() * Math.PI * 2,
+        jitterX: (Math.random() - 0.5) * 0.42,
+        jitterY: (Math.random() - 0.5) * 0.42,
+        jitterZ: (Math.random() - 0.5) * 0.42
+      });
+    }
+
+    function buildSpiderLily() {
+      templatePoints = [];
+      corePollen = [];
+
+      const cy = -0.18;
+
+      // Prominent, realistic curved stem with node rings & subtle shading
+      const stemSteps = 105;
+      for (let i = 0; i <= stemSteps; i++) {
+        const t = i / stemSteps;
+        const swayX = Math.sin(t * Math.PI * 1.15) * 0.09 - t * 0.04;
+        const y = cy + 0.04 + t * 1.68;
+        const z = Math.cos(t * Math.PI) * 0.08;
+        const isNode = i % 22 === 0 && i > 0;
+
+        // Core spine
+        addPoint(swayX, y, z, 0.36 + (1 - t) * 0.25, {
+          isStem: true,
+          order: 0.02 + t * 0.18,
+          char: isNode ? "=" : (i % 2 === 0 ? "|" : ":")
+        });
+        // Dual edge thickness so the stem reads clearly
+        const halfW = (0.022 + (1 - t) * 0.014) * (isNode ? 1.45 : 1.0);
+        addPoint(swayX - halfW, y, z + 0.02, 0.22, {
+          isStem: true,
+          order: 0.03 + t * 0.18,
+          char: "."
+        });
+        addPoint(swayX + halfW, y, z - 0.02, 0.28, {
+          isStem: true,
+          order: 0.03 + t * 0.18,
+          char: "-"
+        });
+      }
+
+      // Narrow botanical collar leaves along the lower stem
+      const leaves = [
+        { startT: 0.56, dir: -1, len: 0.44, droop: 0.28 },
+        { startT: 0.74, dir:  1, len: 0.48, droop: 0.32 }
+      ];
+      for (const lf of leaves) {
+        const originY = cy + 0.04 + lf.startT * 1.68;
+        const originX = Math.sin(lf.startT * Math.PI * 1.15) * 0.09 - lf.startT * 0.04;
+        const steps = 26;
+        for (let i = 0; i <= steps; i++) {
+          const u = i / steps;
+          const lx = originX + lf.dir * Math.pow(u, 0.9) * lf.len;
+          const ly = originY - Math.sin(u * Math.PI * 0.65) * 0.14 + Math.pow(u, 2.0) * lf.droop;
+          const lz = (u - 0.5) * 0.08;
+          const taper = Math.sin(u * Math.PI);
+          addPoint(lx, ly, lz, 0.26 + taper * 0.24, {
+            isLeaf: true,
+            order: 0.14 + u * 0.18,
+            char: u > 0.85 ? "." : (lf.dir > 0 ? "\\" : "/")
+          });
+        }
+      }
+
+      // Detailed crown pollen heart
+      for (let k = 0; k < 56; k++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.random() * 0.15;
+        corePollen.push({
+          x: Math.cos(a) * r,
+          y: cy + Math.sin(a) * r * 0.72,
+          z: (Math.random() - 0.5) * 0.16,
+          phase: Math.random() * Math.PI * 2,
+          char: k % 3 === 0 ? "*" : (k % 2 === 0 ? "+" : "•")
+        });
+      }
+
+      // 12 detailed recurved spider-lily petals with midrib & ruffled edges
+      const petalCount = 12;
+      for (let p = 0; p < petalCount; p++) {
+        const baseAngle = (p / petalCount) * Math.PI * 2;
+        const dirX = Math.cos(baseAngle);
+        const dirY = Math.sin(baseAngle) * 0.62 - 0.12;
+        const dirZ = Math.sin(baseAngle * 1.5) * 0.48;
+
+        const samples = 48;
+        for (let i = 0; i <= samples; i++) {
+          const t = i / samples;
+          const reach = Math.sin(t * Math.PI * 0.78) * 0.80;
+          const curlBack = Math.pow(t, 2.35) * 0.36;
+          const ruffle = Math.sin(t * Math.PI * 4 + p * 1.4) * 0.032 * t;
+
+          const cxPt = dirX * (reach - curlBack);
+          const cyPt = cy + dirY * reach + Math.pow(t, 1.75) * 0.34;
+          const czPt = dirZ * reach + (0.5 - t) * 0.32;
+
+          // Midrib spine
+          const rim = 0.5 + 0.5 * Math.sin(t * Math.PI);
+          const isBlue = (p % 2 === 0) && t > 0.45;
+          addPoint(cxPt + ruffle, cyPt + ruffle * 0.4, czPt, rim * 0.98, {
+            isBlue,
+            order: 0.18 + t * 0.36
+          });
+
+          // Subtle twin petal margins for richer ASCII volume
+          if (i > 4 && i < samples - 2) {
+            const margin = Math.sin(t * Math.PI) * 0.034;
+            const perpX = -dirY * margin;
+            const perpY = dirX * margin * 0.55;
+            addPoint(cxPt + perpX, cyPt + perpY, czPt + 0.02, rim * 0.68, {
+              isBlue,
+              order: 0.2 + t * 0.36,
+              char: t > 0.75 ? "~" : "-"
+            });
+            addPoint(cxPt - perpX, cyPt - perpY, czPt - 0.02, rim * 0.62, {
+              isBlue,
+              order: 0.2 + t * 0.36,
+              char: "."
+            });
+          }
+        }
+      }
+
+      // 23 long arching stamens with glowing pollen anthers
+      const stamenCount = 23;
+      for (let s = 0; s < stamenCount; s++) {
+        const spread = ((s / (stamenCount - 1)) - 0.5) * 2.55;
+        const side = spread >= 0 ? 1 : -1;
+        const arch = Math.abs(spread);
+        const len = 0.92 + Math.cos(arch * 1.05) * 0.46;
+
+        const steps = 38;
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const x = side * Math.pow(t, 0.82) * len * (0.56 + arch * 0.38);
+          const y = cy - Math.sin(t * Math.PI * 0.72) * (0.58 + (1 - arch * 0.28) * 0.30) + Math.pow(t, 2.7) * 0.28;
+          const z = Math.sin(t * Math.PI + s * 0.7) * 0.30;
+
+          const isTip = i >= steps - 1;
+          addPoint(x, y, z, isTip ? 1.0 : 0.46 + t * 0.46, {
+            isStamen: true,
+            isBlue: s % 3 === 0 && t > 0.65,
+            order: 0.30 + t * 0.44,
+            char: isTip ? "@" : (t > 0.72 ? "*" : (t > 0.45 ? "+" : "-"))
+          });
+        }
+      }
+    }
+    buildSpiderLily();
+
+    // --- Wind State (Swipe-controlled!) ---
+    // windDir represents the direction the wind BLOWS toward (normalized)
+    let windDirX = 0.96;
+    let windDirY = -0.26;
+    let smoothWindX = windDirX;
+    let smoothWindY = windDirY;
+    let windGust = 0; // 0..1 smooth impulse triggered by swipe
+
+    // --- Wind-Borne Seeds (arrive from the UPWIND side of the user's swipe) ---
+    const seedCount = 42;
+    class CarrierSeed {
+      constructor(id) {
+        this.id = id;
+        this.phase = Math.random() * Math.PI * 2;
+        this.char = id % 3 === 0 ? "*" : (id % 2 === 0 ? "+" : "•");
+        this.reset(windDirX, windDirY);
+      }
+      reset(wx, wy) {
+        const pad = 70;
+        const radius = Math.min(width, height) * 0.36;
+        const cx = width * 0.5;
+        const cy = height * 0.46 - 0.18 * radius;
+
+        const angle = (this.id / seedCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+        const r = (0.14 + Math.random() * 0.48) * radius;
+        this.targetX = cx + Math.cos(angle) * r;
+        this.targetY = cy + Math.sin(angle) * r * 0.72;
+
+        // Spawn from the opposite side of the swipe vector (upwind edge)
+        const jitter = (Math.random() - 0.5) * Math.min(width, height) * 0.62;
+        if (Math.abs(wx) >= Math.abs(wy)) {
+          this.startX = wx >= 0 ? -pad - Math.random() * 180 : width + pad + Math.random() * 180;
+          this.startY = this.targetY + jitter;
+        } else {
+          this.startX = this.targetX + jitter;
+          this.startY = wy >= 0 ? -pad - Math.random() * 180 : height + pad + Math.random() * 180;
+        }
+
+        this.arrivalDelay = (this.id / seedCount) * 0.42 + Math.random() * 0.22;
+        this.speed = 0.84 + Math.random() * 0.36;
+      }
+    }
+    const carrierSeeds = Array.from({ length: seedCount }, (_, i) => new CarrierSeed(i));
+
+    // --- Abundant Sakura Petals in Background ---
+    class SakuraPetal {
+      constructor(randomY = false) {
+        this.reset(randomY);
+      }
+      reset(randomY = false) {
+        this.x = Math.random() * (width + 120) - 60;
+        this.y = randomY ? Math.random() * height : -20 - Math.random() * 120;
+        this.size = 3.2 + Math.random() * 6.2;
+        this.vy = 0.35 + Math.random() * 0.75;
+        this.vx = -0.22 + Math.random() * 0.44;
+        this.phase = Math.random() * Math.PI * 2;
+        this.spin = Math.random() * Math.PI * 2;
+        this.spinSpeed = (Math.random() - 0.5) * 0.032;
+        this.flipSpeed = 1.0 + Math.random() * 1.9;
+        this.alpha = 0.22 + Math.random() * 0.34;
+        this.hue = 340 + Math.random() * 16;
+      }
+      update(dt, time, wx, wy, gust) {
+        const sway = Math.sin(time * 1.15 + this.phase) * 0.52;
+        const speedMul = 0.85 + gust * 3.4;
+        this.x += (this.vx + sway + wx * speedMul) * dt * 60;
+        this.y += (this.vy + Math.abs(sway) * 0.08 + wy * speedMul) * dt * 60;
+        this.spin += (this.spinSpeed + gust * 0.04) * dt * 60;
+        if (this.y > height + 50 || this.y < -80 || this.x < -80 || this.x > width + 80) {
+          this.reset(false);
+        }
+      }
+      draw(context, time) {
+        context.save();
+        context.translate(this.x, this.y);
+        context.rotate(this.spin);
+        const flip = Math.cos(time * this.flipSpeed + this.phase);
+        context.scale(1, Math.max(0.24, Math.abs(flip)));
+        context.globalAlpha = this.alpha;
+        const s = this.size;
+        context.fillStyle = `hsl(${this.hue}, 82%, 82%)`;
+        context.beginPath();
+        context.moveTo(0, s * 0.6);
+        context.bezierCurveTo(-s, s * 0.1, -s * 0.85, -s * 0.9, -s * 0.18, -s * 0.55);
+        context.lineTo(0, -s * 0.35);
+        context.lineTo(s * 0.18, -s * 0.55);
+        context.bezierCurveTo(s * 0.85, -s * 0.9, s, s * 0.1, 0, s * 0.6);
+        context.fill();
+        context.restore();
+      }
+    }
+
+    const PETAL_COUNT = Math.min(72, Math.max(46, Math.floor(window.innerWidth / 8)));
+    const petals = Array.from({ length: PETAL_COUNT }, () => new SakuraPetal(true));
+
+    // --- Flower Instances ---
+    function createFlowerInstance(generation, startFromSeeds) {
+      const points = templatePoints.map((tp, idx) => ({
+        ...tp,
+        seedIndex: idx % seedCount,
+        delay: tp.order * 0.35 + Math.random() * 0.14
+      }));
+      return {
+        generation,
+        points,
+        age: 0,
+        phase: startFromSeeds ? "seeding" : "bloom",
+        blownOut: false,
+        spawnedNext: false,
+        blowWindX: windDirX,
+        blowWindY: windDirY
+      };
+    }
+
+    let flowers = [createFlowerInstance(0, false)];
+    let generationCounter = 1;
+    let seedFlightProgress = 0;
+    let seedWaveActive = false;
+
+    const HOLD_DURATION = 6.5;
+    const BLOW_DURATION = 4.4;
+    const SEED_FLIGHT_DURATION = 3.4;
+
+    function triggerSwipeWind(dx, dy) {
+      const len = Math.hypot(dx, dy);
+      if (len < 18) return false;
+      windDirX = dx / len;
+      windDirY = dy / len;
+      windGust = 1.0;
+
+      // Find current primary flower and blow it in the swipe direction
+      const primary = flowers.find((f) => f.phase === "bloom" || f.phase === "seeding");
+      if (primary) {
+        primary.phase = "blowing";
+        primary.age = 0;
+        primary.blowWindX = windDirX;
+        primary.blowWindY = windDirY;
+        primary.spawnedNext = false;
+      }
+
+      for (const s of carrierSeeds) s.reset(windDirX, windDirY);
+      seedWaveActive = true;
+      seedFlightProgress = 0;
+      haptic("medium");
+      return true;
+    }
+
+    // --- Pointer Swipe & Tap Handling ---
+    const hint = document.getElementById("hint");
+    let pointerStartX = 0;
+    let pointerStartY = 0;
+    let pointerMoved = false;
+
+    window.addEventListener("pointerdown", (e) => {
+      pointerStartX = e.clientX;
+      pointerStartY = e.clientY;
+      pointerMoved = false;
+    });
+
+    window.addEventListener("pointermove", (e) => {
+      if (Math.hypot(e.clientX - pointerStartX, e.clientY - pointerStartY) > 14) {
+        pointerMoved = true;
+      }
+    });
+
+    window.addEventListener("pointerup", (e) => {
+      const dx = e.clientX - pointerStartX;
+      const dy = e.clientY - pointerStartY;
+      if (pointerMoved && triggerSwipeWind(dx, dy)) {
+        if (hint) hint.classList.add("hidden");
+        return;
+      }
+      // Tap cycles flower color palette smoothly
+      mode = (mode + 1) % 3;
+      haptic("soft");
+      if (hint) hint.classList.add("hidden");
+    });
+
+    // --- Color Helpers & Contrasting Upwind Rim Light ---
+    function getFlowerRGB(p) {
+      if (p.isStem) return [64, 112, 74]; // realistic botanical stem tone
+      if (p.isLeaf) return [52, 96, 66];
+      if (mode === 1) {
+        // Sapphire blue flower
+        return p.brightness > 0.78 ? [168, 224, 255] : [48, 132, 255];
+      }
+      if (mode === 2) {
+        // Crimson + blue blend
+        if (p.isBlue) return p.brightness > 0.78 ? [175, 232, 255] : [58, 142, 255];
+        return p.brightness > 0.78 ? [255, 132, 140] : [224, 28, 46];
+      }
+      // Mode 0: Crimson spider lily
+      if (p.brightness > 0.84) return [255, 122, 114];
+      if (p.brightness > 0.55) return [222, 24, 30];
+      return [146, 10, 16];
+    }
+
+    function getContrastingWindRGB() {
+      // Contrasting gentle light from the upwind side
+      if (mode === 1) return [255, 92, 124];   // Blue flower -> soft rose-crimson upwind light
+      if (mode === 2) return [255, 198, 112];  // Blend -> warm amber upwind light
+      return [86, 178, 255];                   // Crimson flower -> soft sky-blue upwind light
+    }
+
+    function getSeedColor(alpha, mix) {
+      if (mode === 1) return `rgba(175, 228, 255, ${alpha})`;
+      if (mode === 2) return `rgba(255, 188, 198, ${alpha})`;
+      return mix > 0.55 ? `rgba(255, 128, 114, ${alpha})` : `rgba(255, 214, 142, ${alpha})`;
+    }
+
+    let globalTime = 0;
+    let lastTs = performance.now();
+
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      lastTs = now;
+      globalTime += dt;
+
+      // Smooth wind vector & decaying swipe gust
+      const windLerp = 1 - Math.exp(-dt * 4.2);
+      smoothWindX += (windDirX - smoothWindX) * windLerp;
+      smoothWindY += (windDirY - smoothWindY) * windLerp;
+      const windLen = Math.hypot(smoothWindX, smoothWindY) || 1;
+      const wx = smoothWindX / windLen;
+      const wy = smoothWindY / windLen;
+      windGust = Math.max(0, windGust - dt * 0.22);
+
+      // Update flower instances
+      let anyBlowing = false;
+      for (const f of flowers) {
+        f.age += dt;
+        if (f.phase === "bloom") {
+          if (f.age >= 4.2 + HOLD_DURATION) {
+            f.phase = "blowing";
+            f.age = 0;
+            f.blowWindX = wx;
+            f.blowWindY = wy;
+            for (const s of carrierSeeds) s.reset(wx, wy);
+            seedWaveActive = true;
+            seedFlightProgress = 0;
+          }
+        } else if (f.phase === "blowing") {
+          anyBlowing = true;
+          if (!f.spawnedNext && f.age >= BLOW_DURATION * 0.52) {
+            f.spawnedNext = true;
+            flowers.push(createFlowerInstance(generationCounter++, true));
+          }
+          if (f.age >= BLOW_DURATION + 1.2) {
+            f.blownOut = true;
+          }
+        } else if (f.phase === "seeding") {
+          if (f.age >= SEED_FLIGHT_DURATION + 2.4) {
+            f.phase = "bloom";
+            f.age = 4.2;
+          }
+        }
+      }
+      flowers = flowers.filter((f) => !f.blownOut);
+
+      if (seedWaveActive) {
+        seedFlightProgress = Math.min(1, seedFlightProgress + dt / SEED_FLIGHT_DURATION);
+        if (seedFlightProgress >= 1 && !anyBlowing) {
+          seedWaveActive = false;
+        }
+      }
+
+      ctx.clearRect(0, 0, width, height);
+
+      const cx = width * 0.5;
+      const cy = height * 0.46;
+      const radius = Math.min(width, height) * 0.36;
+
+      // 1. Soft ambient glow behind the flower
+      const baseGlow = ctx.createRadialGradient(cx, cy, 6, cx, cy, radius * 1.75);
+      if (mode === 1) {
+        baseGlow.addColorStop(0, "rgba(46, 128, 255, 0.24)");
+        baseGlow.addColorStop(0.55, "rgba(18, 42, 66, 0.12)");
+      } else if (mode === 2) {
+        baseGlow.addColorStop(0, "rgba(210, 48, 92, 0.20)");
+        baseGlow.addColorStop(0.55, "rgba(48, 92, 180, 0.12)");
+      } else {
+        baseGlow.addColorStop(0, "rgba(195, 22, 30, 0.24)");
+        baseGlow.addColorStop(0.55, "rgba(18, 44, 26, 0.14)");
+      }
+      baseGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = baseGlow;
+      ctx.fillRect(0, 0, width, height);
+
+      // 2. Contrasting soft light from the UPWIND side (opposite to where the wind blows)
+      const [cr, cg, cb] = getContrastingWindRGB();
+      const rimStrength = 0.18 + windGust * 0.18 + (anyBlowing ? 0.1 : 0);
+      const lightX = cx - wx * Math.min(width, height) * 0.42;
+      const lightY = cy - wy * Math.min(width, height) * 0.42;
+      const windLight = ctx.createRadialGradient(lightX, lightY, 12, lightX, lightY, Math.max(width, height) * 0.65);
+      windLight.addColorStop(0, `rgba(${cr}, ${cg}, ${cb}, ${rimStrength})`);
+      windLight.addColorStop(0.5, `rgba(${cr}, ${cg}, ${cb}, ${rimStrength * 0.35})`);
+      windLight.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = windLight;
+      ctx.fillRect(0, 0, width, height);
+
+      // 3. Delicate wind streaks aligned with the swipe direction
+      if (anyBlowing || windGust > 0.15) {
+        const streakAlpha = (anyBlowing ? 0.14 : windGust * 0.12);
+        ctx.strokeStyle = `rgba(${cr}, ${cg}, ${cb}, ${streakAlpha})`;
+        ctx.lineWidth = 1;
+        for (let i = 0; i < 12; i++) {
+          const sx = ((globalTime * 220 * wx + i * 107) % width + width) % width;
+          const sy = ((globalTime * 220 * wy + i * 139) % height + height) % height;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + wx * 42, sy + wy * 42);
+          ctx.stroke();
+        }
+      }
+
+      // 4. Background sakura petals
+      for (const petal of petals) {
+        petal.update(dt, globalTime, wx, wy, anyBlowing ? 0.9 : windGust * 0.6);
+        petal.draw(ctx, globalTime);
+      }
+
+      // 5. Gentle 3D sway + slight wind lean
+      const rotY = Math.sin(globalTime * 0.34) * 0.22 + wx * windGust * 0.12;
+      const rotX = -0.14 + Math.cos(globalTime * 0.26) * 0.06 + wy * windGust * 0.08;
+      const cosY = Math.cos(rotY), sinY = Math.sin(rotY);
+      const cosX = Math.cos(rotX), sinX = Math.sin(rotX);
+
+      const baseFontSize = Math.max(9, Math.min(13.5, Math.floor(radius / 18)));
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+
+      for (const f of flowers) {
+        const projected = [];
+        const fwx = f.blowWindX ?? wx;
+        const fwy = f.blowWindY ?? wy;
+
+        for (const p of f.points) {
+          let openFactor = 1;
+          let alphaMul = 1;
+          let blowX = 0, blowY = 0, blowZ = 0;
+
+          if (f.phase === "bloom") {
+            const t = smoothstep(0.0, 4.2, f.age);
+            openFactor = Math.max(0.05, Math.min(1, t * 1.3 - p.order * 0.26));
+            alphaMul = smoothstep(0.0, 1.5, f.age);
+          } else if (f.phase === "seeding") {
+            const sproutT = smoothstep(0.35 + p.delay * 0.55, 3.1 + p.delay * 0.55, f.age);
+            openFactor = Math.max(0.04, sproutT);
+            alphaMul = smoothstep(0.0, 1.25, f.age);
+          } else if (f.phase === "blowing") {
+            const t = smoothstep(0.0, BLOW_DURATION, f.age);
+            const lag = Math.max(0, t - p.order * 0.15);
+            const gust = Math.pow(lag, 1.22) * 3.35;
+            blowX = fwx * gust + p.jitterX * lag * 0.6 + Math.sin(globalTime * 2.6 + p.seed) * lag * 0.12;
+            blowY = fwy * gust + p.jitterY * lag * 0.6 + Math.cos(globalTime * 2.2 + p.seed) * lag * 0.12;
+            blowZ = p.jitterZ * lag * 0.45;
+            alphaMul = 1 - smoothstep(0.18, 0.94, lag);
+          }
+
+          let px = p.x * openFactor + blowX;
+          let py = (p.y - (-0.18)) * openFactor + (-0.18) + blowY;
+          let pz = p.z * openFactor + blowZ;
+
+          const x1 = px * cosY - pz * sinY;
+          const z1 = px * sinY + pz * cosY;
+          const y2 = py * cosX - z1 * sinX;
+          const z2 = py * sinX + z1 * cosX;
+
+          const persp = 2.75 / (2.75 - z2);
+          const sx = cx + x1 * radius * persp;
+          const sy = cy + y2 * radius * persp;
+
+          // Upwind directional rim tint (dot product with (-wx, -wy))
+          const dirToLight = (-x1 * wx - y2 * wy);
+          const rimMix = smoothstep(0.15, 0.95, dirToLight) * (0.28 + windGust * 0.25);
+
+          projected.push({ p, sx, sy, z: z2, persp, alphaMul, rimMix });
+        }
+
+        projected.sort((a, b) => a.z - b.z);
+
+        for (const item of projected) {
+          const alpha = (0.36 + item.p.brightness * 0.64) * item.alphaMul;
+          if (alpha <= 0.02) continue;
+
+          const [fr, fg, fb] = getFlowerRGB(item.p);
+          const mix = item.p.isStem || item.p.isLeaf ? item.rimMix * 0.45 : item.rimMix;
+          const r = Math.round(fr * (1 - mix) + cr * mix);
+          const g = Math.round(fg * (1 - mix) + cg * mix);
+          const b = Math.round(fb * (1 - mix) + cb * mix);
+
+          const fontSize = Math.max(7, Math.round(baseFontSize * item.persp));
+          ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha})`;
+          ctx.fillText(item.p.char, item.sx, item.sy);
+        }
+      }
+
+      // 6. Wind-borne carrier seeds arriving from upwind edge
+      if (seedWaveActive) {
+        ctx.font = `700 ${baseFontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        for (const s of carrierSeeds) {
+          const localT = clamp01((seedFlightProgress - s.arrivalDelay * 0.35) * s.speed);
+          const ease = localT * localT * (3 - 2 * localT);
+          const wave = Math.sin(globalTime * 4.0 + s.phase) * (1 - ease) * 18;
+          const sx = s.startX + (s.targetX - s.startX) * ease + (-wy) * wave;
+          const sy = s.startY + (s.targetY - s.startY) * ease + wx * wave;
+          const alpha = smoothstep(0.0, 0.15, seedFlightProgress) * (1 - smoothstep(0.76, 1.0, localT)) * 0.92;
+          if (alpha <= 0.02) continue;
+          ctx.fillStyle = getSeedColor(alpha, ease);
+          ctx.fillText(s.char, sx, sy);
+        }
+      }
+
+      // 7. Center pollen heart
+      const corePulse = 1 + Math.sin(globalTime * 2.4) * 0.12;
+      for (const s of corePollen) {
+        const px = s.x * corePulse + Math.sin(globalTime * 1.5 + s.phase) * 0.01;
+        const py = (s.y - (-0.18)) * corePulse + (-0.18) + Math.cos(globalTime * 1.8 + s.phase) * 0.01;
+        const x1 = px * cosY - s.z * sinY;
+        const z1 = px * sinY + s.z * cosY;
+        const y2 = py * cosX - z1 * sinX;
+        const z2 = py * sinX + z1 * cosX;
+        const persp = 2.75 / (2.75 - z2);
+        const sx = cx + x1 * radius * persp;
+        const sy = cy + y2 * radius * persp;
+
+        const fontSize = Math.max(8, Math.round((baseFontSize + 1) * persp));
+        ctx.font = `700 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+        ctx.fillStyle = getSeedColor(0.74, seedWaveActive ? seedFlightProgress : 0);
+        ctx.fillText(s.char, sx, sy);
+      }
+
+      requestAnimationFrame(loop);
+    }
+
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
